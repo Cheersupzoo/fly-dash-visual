@@ -1,0 +1,126 @@
+<script lang="ts">
+	import { SvelteFlow, Background, Controls, type Node, type Edge } from '@xyflow/svelte';
+	import '@xyflow/svelte/dist/style.css';
+	import { Eye, Pencil } from '@lucide/svelte';
+	import { workspaceStore, type FlyApp } from '$lib/stores/workspace.svelte';
+	import AppNode from './AppNode.svelte';
+
+	interface Props {
+		workspaceId: string;
+	}
+
+	let { workspaceId }: Props = $props();
+
+	const nodeTypes = {
+		app: AppNode
+	};
+
+	let editMode = $state(false);
+	let workspace = $derived(workspaceStore.workspaces.find((w) => w.id === workspaceId));
+
+	let nodes = $derived.by(() => {
+		if (!workspace) return [];
+		return workspace.apps.map((app) => {
+			const data = {
+				name: app.name,
+				status: app.status,
+				healthyCount: app.healthyCount,
+				editMode
+			};
+			const node: Node = {
+				id: app.id,
+				type: 'app',
+				position: app.position,
+				data,
+				draggable: editMode
+			};
+			if (editMode) {
+				node.dragHandle = '.node-drag-handle';
+			}
+			return node;
+		});
+	});
+
+	let edges = $state<Edge[]>([]);
+	let refreshing = $state(false);
+	let error = $state<string | null>(null);
+
+	function handleNodeDragStop(event: { targetNode: Node | null; nodes: Node[] }) {
+		if (!workspace) return;
+
+		const updatedApps: FlyApp[] = workspace.apps.map((app) => {
+			const node = event.targetNode;
+			if (node && node.id === app.id) {
+				return {
+					...app,
+					position: node.position
+				};
+			}
+			return app;
+		});
+
+		workspaceStore.updateAppPositions(workspaceId, updatedApps);
+	}
+
+	async function handleRefresh() {
+		if (!workspace?.apiToken?.trim()) return;
+		refreshing = true;
+		error = null;
+		try {
+			await workspaceStore.refreshAppStates(workspaceId);
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Failed to refresh';
+		} finally {
+			refreshing = false;
+		}
+	}
+</script>
+
+<div class="w-full h-full relative">
+	<div
+		class="absolute top-2 right-2 z-10 flex flex-col items-end gap-1"
+		title={workspace?.apiToken ? 'Refresh app status from Fly.io' : 'Add API token in workspace settings to refresh'}
+	>
+		<button
+			type="button"
+			class="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+			disabled={!workspace?.apiToken?.trim() || refreshing}
+			onclick={handleRefresh}
+		>
+			{#if refreshing}
+				<span class="inline-block h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-600" aria-hidden="true"></span>
+			{:else}
+				Refresh
+			{/if}
+		</button>
+		{#if error}
+			<p class="max-w-[200px] rounded bg-red-50 px-2 py-1 text-xs text-red-700">{error}</p>
+		{/if}
+	</div>
+	<SvelteFlow
+		{nodes}
+		{edges}
+		{nodeTypes}
+		snapGrid={[20, 20]}
+		onnodedragstop={handleNodeDragStop}
+		fitView
+	>
+		<Background />
+		<Controls after={editModeButton} />
+	</SvelteFlow>
+	{#snippet editModeButton()}
+		<button
+			type="button"
+			class="svelte-flow__controls-button"
+			onclick={() => (editMode = !editMode)}
+			title={editMode ? 'Switch to Display mode' : 'Switch to Edit mode'}
+			aria-label={editMode ? 'Switch to Display mode' : 'Switch to Edit mode'}
+		>
+			{#if editMode}
+				<Eye strokeWidth={0.2} size={16} color={'red'} aria-hidden="true" />
+			{:else}
+				<Pencil strokeWidth={0.2} size={16} stroke-width={0.2} aria-hidden="true" />
+			{/if}
+		</button>
+	{/snippet}
+</div>
