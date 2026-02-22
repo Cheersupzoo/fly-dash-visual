@@ -1,9 +1,17 @@
 <script lang="ts">
-	import { SvelteFlow, Background, Controls, type Node, type Edge } from '@xyflow/svelte';
+	import {
+		SvelteFlow,
+		Background,
+		Controls,
+		type Node,
+		type Edge,
+		type NodeEventWithPointer
+	} from '@xyflow/svelte';
 	import '@xyflow/svelte/dist/style.css';
 	import { Eye, Pencil } from '@lucide/svelte';
 	import { workspaceStore, type FlyApp } from '$lib/stores/workspace.svelte';
 	import AppNode from './AppNode.svelte';
+	import NodeContextMenu from './NodeContextMenu.svelte';
 
 	interface Props {
 		workspaceId: string;
@@ -47,6 +55,49 @@
 	let error = $state<string | null>(null);
 	let refreshing = $derived((workspaceStore.refreshingAppIds[workspaceId]?.length ?? 0) > 0);
 
+	let menu = $state<{
+		id: string;
+		top?: number;
+		left?: number;
+		right?: number;
+		bottom?: number;
+	} | null>(null);
+	let clientWidth = $state(0);
+	let clientHeight = $state(0);
+
+	const handleNodeContextMenu: NodeEventWithPointer<MouseEvent> = ({ event, node }) => {
+		event.preventDefault();
+		const menuWidth = 200;
+		const menuHeight = 120;
+		menu = {
+			id: node.id,
+			top: event.clientY < clientHeight - menuHeight ? event.clientY : undefined,
+			left: event.clientX < clientWidth - menuWidth ? event.clientX : undefined,
+			right: event.clientX >= clientWidth - menuWidth ? clientWidth - event.clientX : undefined,
+			bottom:
+				event.clientY >= clientHeight - menuHeight ? clientHeight - event.clientY : undefined
+		};
+	};
+
+	function closeContextMenu() {
+		menu = null;
+	}
+
+	async function handleContextMenuRefresh() {
+		if (!menu?.id) return;
+		error = null;
+		try {
+			await workspaceStore.refreshSingleAppState(workspaceId, menu.id);
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Failed to refresh';
+		}
+	}
+
+	function handleContextMenuRemove() {
+		if (!menu?.id) return;
+		workspaceStore.removeApp(workspaceId, menu.id);
+	}
+
 	function handleNodeDragStop(event: { targetNode: Node | null; nodes: Node[] }) {
 		if (!workspace) return;
 
@@ -78,7 +129,7 @@
 	}
 </script>
 
-<div class="w-full h-full relative">
+<div class="w-full h-full relative" bind:clientWidth bind:clientHeight>
 	<div
 		class="absolute top-2 right-2 z-10 flex flex-col items-end gap-1"
 		title={workspace?.apiToken ? 'Refresh app status from Fly.io' : 'Add API token in workspace settings to refresh'}
@@ -105,10 +156,27 @@
 		{nodeTypes}
 		snapGrid={[20, 20]}
 		onnodedragstop={handleNodeDragStop}
+		onnodecontextmenu={handleNodeContextMenu}
+		onpaneclick={closeContextMenu}
+		onpointerdown={closeContextMenu}
 		fitView
 	>
 		<Background />
 		<Controls after={editModeButton} />
+		{#if menu}
+			<NodeContextMenu
+				id={menu.id}
+				top={menu.top}
+				left={menu.left}
+				right={menu.right}
+				bottom={menu.bottom}
+				refreshing={workspaceStore.refreshingAppIds[workspaceId]?.includes(menu.id) ?? false}
+				canRefresh={!!workspace?.apiToken?.trim()}
+				onclose={closeContextMenu}
+				onrefresh={handleContextMenuRefresh}
+				onremove={handleContextMenuRemove}
+			/>
+		{/if}
 	</SvelteFlow>
 	{#snippet editModeButton()}
 		<button

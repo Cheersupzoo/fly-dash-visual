@@ -108,6 +108,46 @@ class WorkspaceStore {
 		saveWorkspacesToStorage(this.workspaces);
 	}
 
+	removeApp(workspaceId: string, appId: string) {
+		const index = this.workspaces.findIndex((w) => w.id === workspaceId);
+		if (index === -1) return;
+		const workspace = this.workspaces[index];
+		const apps = workspace.apps.filter((app) => app.id !== appId);
+		this.workspaces = this.workspaces.map((w, i) =>
+			i === index ? { ...w, apps } : w
+		);
+		saveWorkspacesToStorage(this.workspaces);
+	}
+
+	async refreshSingleAppState(workspaceId: string, appId: string): Promise<void> {
+		const workspace = this.workspaces.find((w) => w.id === workspaceId);
+		if (!workspace) return;
+		const app = workspace.apps.find((a) => a.id === appId);
+		if (!app) return;
+		const apiToken = workspace.apiToken?.trim();
+		if (!apiToken) {
+			throw new Error('Workspace has no API token. Configure the workspace first.');
+		}
+		const current = this.refreshingAppIds[workspaceId] ?? [];
+		this.refreshingAppIds = {
+			...this.refreshingAppIds,
+			[workspaceId]: [...current, appId]
+		};
+		try {
+			const state = await fetchApp(apiToken, app.name);
+			this.setAppState(workspaceId, app.id, {
+				status: state?.status ?? app.status,
+				healthyCount: state?.healthyCount ?? app.healthyCount
+			});
+		} finally {
+			const after = this.refreshingAppIds[workspaceId] ?? [];
+			this.refreshingAppIds = {
+				...this.refreshingAppIds,
+				[workspaceId]: after.filter((id) => id !== appId)
+			};
+		}
+	}
+
 	async refreshAppStates(workspaceId: string): Promise<void> {
 		const workspace = this.workspaces.find((w) => w.id === workspaceId);
 		if (!workspace) return;
