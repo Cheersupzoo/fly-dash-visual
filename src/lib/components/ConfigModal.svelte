@@ -81,15 +81,26 @@
 			const workspace = workspaceId
 				? workspaceStore.workspaces.find((w) => w.id === workspaceId)
 				: null;
-			const fromApi = availableApps
-				.filter((app) => selectedAppIds.has(app.id))
-				.map((app, index) => ({
+			const selectedFromApi = availableApps.filter((app) => selectedAppIds.has(app.id));
+			// Use original position for apps that existed in the workspace; place new apps in a grid
+			const existingPositions = new Map(
+				workspace?.apps.map((a) => [a.id, a.position]) ?? []
+			);
+			let newAppIndex = 0;
+			const fromApi = selectedFromApi.map((app) => {
+				const existingPosition = existingPositions.get(app.id);
+				const position =
+					existingPosition ??
+					{ x: 100 + newAppIndex * 250, y: 100 + (newAppIndex % 2) * 150 };
+				if (existingPosition == null) newAppIndex += 1;
+				return {
 					id: app.id,
 					name: app.name,
 					status: app.status,
 					healthyCount: app.healthyCount,
-					position: { x: 100 + index * 250, y: 100 + (index % 2) * 150 }
-				}));
+					position
+				};
+			});
 			const fromWorkspace =
 				workspace?.apps.filter(
 					(a) => selectedAppIds.has(a.id) && !availableApps.some((api) => api.id === a.id)
