@@ -7,6 +7,7 @@
 			status: AppStatus;
 			healthyCount?: number;
 			editMode?: boolean;
+			refreshing?: boolean;
 		};
 	}
 
@@ -36,6 +37,9 @@
 				<span class={`text-xs font-medium ${colors.text}`}>
 					{data.status.toUpperCase()}
 				</span>
+				{#if data.refreshing}
+					<span class="inline-block h-3 w-3 animate-spin rounded-full border-2 border-gray-300 border-t-gray-600" aria-label="Refreshing"></span>
+				{/if}
 			</div>
 			{#if data.healthyCount !== undefined}
 				<div class="text-xs text-gray-500 mt-1">

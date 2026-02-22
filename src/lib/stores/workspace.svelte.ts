@@ -83,6 +83,8 @@ class WorkspaceStore {
 		this.activeWorkspaceId = id;
 	}
 
+	refreshingAppIds = $state<Record<string, string[]>>({});
+
 	updateAppPositions(workspaceId: string, apps: FlyApp[]) {
 		const index = this.workspaces.findIndex((w) => w.id === workspaceId);
 		if (index !== -1) {
@@ -93,6 +95,19 @@ class WorkspaceStore {
 		}
 	}
 
+	setAppState(workspaceId: string, appId: string, updates: Partial<Pick<FlyApp, 'status' | 'healthyCount'>>) {
+		const index = this.workspaces.findIndex((w) => w.id === workspaceId);
+		if (index === -1) return;
+		const workspace = this.workspaces[index];
+		const apps = workspace.apps.map((app) =>
+			app.id === appId ? { ...app, ...updates } : app
+		);
+		this.workspaces = this.workspaces.map((w, i) =>
+			i === index ? { ...w, apps } : w
+		);
+		saveWorkspacesToStorage(this.workspaces);
+	}
+
 	async refreshAppStates(workspaceId: string): Promise<void> {
 		const workspace = this.workspaces.find((w) => w.id === workspaceId);
 		if (!workspace) return;
@@ -100,17 +115,30 @@ class WorkspaceStore {
 		if (!apiToken) {
 			throw new Error('Workspace has no API token. Configure the workspace first.');
 		}
-		const updatedApps: FlyApp[] = await Promise.all(
+		const appIds = workspace.apps.map((a) => a.id);
+		this.refreshingAppIds = { ...this.refreshingAppIds, [workspaceId]: appIds };
+
+		const removeRefreshing = (appId: string) => {
+			const current = this.refreshingAppIds[workspaceId] ?? [];
+			this.refreshingAppIds = {
+				...this.refreshingAppIds,
+				[workspaceId]: current.filter((id) => id !== appId)
+			};
+		};
+
+		await Promise.all(
 			workspace.apps.map(async (app) => {
-				const state = await fetchApp(apiToken, app.name);
-				return {
-					...app,
-					status: state?.status ?? app.status,
-					healthyCount: state?.healthyCount ?? app.healthyCount
-				};
+				try {
+					const state = await fetchApp(apiToken, app.name);
+					this.setAppState(workspaceId, app.id, {
+						status: state?.status ?? app.status,
+						healthyCount: state?.healthyCount ?? app.healthyCount
+					});
+				} finally {
+					removeRefreshing(app.id);
+				}
 			})
 		);
-		this.updateAppPositions(workspaceId, updatedApps);
 	}
 }
 

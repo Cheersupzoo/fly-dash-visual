@@ -20,12 +20,14 @@
 
 	let nodes = $derived.by(() => {
 		if (!workspace) return [];
+		const refreshingIds = workspaceStore.refreshingAppIds[workspaceId] ?? [];
 		return workspace.apps.map((app) => {
 			const data = {
 				name: app.name,
 				status: app.status,
 				healthyCount: app.healthyCount,
-				editMode
+				editMode,
+				refreshing: refreshingIds.includes(app.id)
 			};
 			const node: Node = {
 				id: app.id,
@@ -42,8 +44,8 @@
 	});
 
 	let edges = $state<Edge[]>([]);
-	let refreshing = $state(false);
 	let error = $state<string | null>(null);
+	let refreshing = $derived((workspaceStore.refreshingAppIds[workspaceId]?.length ?? 0) > 0);
 
 	function handleNodeDragStop(event: { targetNode: Node | null; nodes: Node[] }) {
 		if (!workspace) return;
