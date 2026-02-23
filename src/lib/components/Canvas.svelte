@@ -12,7 +12,6 @@
 	import {
 		workspaceStore,
 		type FlyApp,
-		CONNECTION_COLOR_HEX,
 		type ConnectionColor,
 		type ConnectionEdgeType
 	} from '$lib/stores/workspace.svelte';
@@ -71,7 +70,8 @@
 			id: c.id,
 			source: c.sourceId,
 			target: c.targetId,
-			style: `stroke: ${CONNECTION_COLOR_HEX[c.color]}; stroke-width: 2`
+			style: 'stroke: transparent; stroke-width: 0; visibility: hidden',
+			interactionWidth: 0
 		}));
 	});
 	let error = $state<string | null>(null);

@@ -11,9 +11,12 @@
 
 	let { workspace, editMode = false, onConnectionOpen }: Props = $props();
 
-	/** Approximate node center offset (node cards are ~min-w-48 and have padding) */
+	/** Approximate node center and size for the full card (not just title). min-w-48 = 192px; full height = padding + title + status + healthy. */
 	const NODE_CENTER_X = 96;
-	const NODE_CENTER_Y = 24;
+	const NODE_CENTER_Y = 36;
+	/** Full node card bounds for edge connection points (entire node, not just title area). */
+	const NODE_WIDTH = 192;
+	const NODE_HEIGHT = 72;
 	/** Normal line thickness; hit box in edit mode is this × 5 */
 	const STROKE_WIDTH = 2;
 	const HIT_BOX_STROKE_WIDTH = STROKE_WIDTH * 5;
@@ -32,21 +35,42 @@
 		return dy >= 0 ? { sourcePosition: Position.Bottom, targetPosition: Position.Top } : { sourcePosition: Position.Top, targetPosition: Position.Bottom };
 	}
 
+	/** Get the (x, y) point on a node's boundary for the given side (midpoint of that edge). */
+	function getPointOnNodeBoundary(
+		nodeX: number,
+		nodeY: number,
+		position: (typeof Position)[keyof typeof Position]
+	): { x: number; y: number } {
+		switch (position) {
+			case Position.Top:
+				return { x: nodeX + NODE_WIDTH / 2, y: nodeY };
+			case Position.Right:
+				return { x: nodeX + NODE_WIDTH, y: nodeY + NODE_HEIGHT / 2 };
+			case Position.Bottom:
+				return { x: nodeX + NODE_WIDTH / 2, y: nodeY + NODE_HEIGHT };
+			case Position.Left:
+				return { x: nodeX, y: nodeY + NODE_HEIGHT / 2 };
+			default:
+				return { x: nodeX + NODE_CENTER_X, y: nodeY + NODE_CENTER_Y };
+		}
+	}
+
 	function getPathD(
 		sourceX: number,
 		sourceY: number,
 		targetX: number,
 		targetY: number,
-		edgeType: ConnectionEdgeType
+		edgeType: ConnectionEdgeType,
+		pos?: { sourcePosition: (typeof Position)[keyof typeof Position]; targetPosition: (typeof Position)[keyof typeof Position] }
 	): string {
-		const pos = getSourceTargetPosition(sourceX, sourceY, targetX, targetY);
+		const resolvedPos = pos ?? getSourceTargetPosition(sourceX, sourceY, targetX, targetY);
 		const params = {
 			sourceX,
 			sourceY,
 			targetX,
 			targetY,
-			sourcePosition: pos.sourcePosition,
-			targetPosition: pos.targetPosition
+			sourcePosition: resolvedPos.sourcePosition,
+			targetPosition: resolvedPos.targetPosition
 		};
 		switch (edgeType) {
 			case 'straight': {
@@ -76,14 +100,17 @@
 				const source = appById.get(c.sourceId);
 				const target = appById.get(c.targetId);
 				if (!source?.position || !target?.position) return null;
-				const x1 = source.position.x + NODE_CENTER_X;
-				const y1 = source.position.y + NODE_CENTER_Y;
-				const x2 = target.position.x + NODE_CENTER_X;
-				const y2 = target.position.y + NODE_CENTER_Y;
+				const sourceCenterX = source.position.x + NODE_CENTER_X;
+				const sourceCenterY = source.position.y + NODE_CENTER_Y;
+				const targetCenterX = target.position.x + NODE_CENTER_X;
+				const targetCenterY = target.position.y + NODE_CENTER_Y;
+				const pos = getSourceTargetPosition(sourceCenterX, sourceCenterY, targetCenterX, targetCenterY);
+				const sourcePoint = getPointOnNodeBoundary(source.position.x, source.position.y, pos.sourcePosition);
+				const targetPoint = getPointOnNodeBoundary(target.position.x, target.position.y, pos.targetPosition);
 				const edgeType = c.edgeType ?? 'bezier';
 				return {
 					id: c.id,
-					d: getPathD(x1, y1, x2, y2, edgeType),
+					d: getPathD(sourcePoint.x, sourcePoint.y, targetPoint.x, targetPoint.y, edgeType, pos),
 					stroke: CONNECTION_COLOR_HEX[c.color]
 				};
 			})
