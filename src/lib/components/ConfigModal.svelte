@@ -117,7 +117,8 @@
 				workspaceStore.addWorkspace({
 					name,
 					apiToken,
-					apps: selectedApps
+					apps: selectedApps,
+					connections: []
 				});
 			}
 			onClose();

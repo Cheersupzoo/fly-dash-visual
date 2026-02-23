@@ -29,6 +29,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		const data = await query(apiToken, document, variables);
 		return json({ data });
 	} catch (err) {
+		console.error(err);
 		const message = err instanceof Error ? err.message : 'Fly API error';
 		const status = message.toLowerCase().includes('token') ? 401 : 400;
 		return json({ error: message }, { status });
