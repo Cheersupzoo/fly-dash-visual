@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { workspaceStore, type FlyApp } from '$lib/stores/workspace.svelte';
 	import { fetchFlyApps, type FlyAppListItem } from '$lib/services/fly-api';
+	import { copyToClipboard } from '$lib/utils/clipboard';
+	import { exportWorkspaceToJson, importWorkspaceFromJson } from '$lib/utils/workspace-export';
+	import { ClipboardCopy } from '@lucide/svelte';
 
 	interface Props {
 		workspaceId: string | null;
@@ -16,6 +19,8 @@
 	let selectedAppIds = $state<Set<string>>(new Set());
 	let loading = $state(false);
 	let error = $state('');
+	let successMessage = $state('');
+	let importJson = $state('');
 
 	// Initialize form when editing existing workspace (run in effect so we read current workspace + token)
 	$effect(() => {
@@ -56,6 +61,7 @@
 
 	async function handleNext() {
 		error = '';
+		successMessage = '';
 		if (step === 'name-token') {
 			if (!name.trim()) {
 				error = 'Please enter a workspace name';
@@ -125,6 +131,63 @@
 		}
 	}
 
+	async function handleExport() {
+		error = '';
+		successMessage = '';
+
+		if (!workspaceId) {
+			error = 'No workspace selected to export.';
+			return;
+		}
+
+		const workspace = workspaceStore.getWorkspaceById(workspaceId);
+		if (!workspace) {
+			error = 'Workspace not found.';
+			return;
+		}
+
+		try {
+			const json = exportWorkspaceToJson(workspace);
+			await copyToClipboard(json);
+			successMessage = 'Workspace JSON copied to clipboard.';
+		} catch (e) {
+			console.error('Failed to export workspace:', e);
+			error =
+				e instanceof Error
+					? e.message
+					: 'Failed to export workspace. Please try again.';
+		}
+	}
+
+	function clearMessages() {
+		error = '';
+		successMessage = '';
+	}
+
+	async function handleImport() {
+		error = '';
+		successMessage = '';
+
+		if (!importJson.trim()) {
+			error = 'Please paste workspace JSON to import.';
+			return;
+		}
+
+		try {
+			const workspace = importWorkspaceFromJson(importJson);
+			const imported = workspaceStore.importWorkspace(workspace);
+			successMessage = 'Workspace imported successfully.';
+			importJson = '';
+			workspaceId = imported.id;
+		} catch (e) {
+			console.error('Failed to import workspace:', e);
+			error =
+				e instanceof Error
+					? e.message
+					: 'Failed to import workspace. Please verify the JSON.';
+		}
+	}
+
 	function toggleApp(appId: string) {
 		if (selectedAppIds.has(appId)) {
 			selectedAppIds.delete(appId);
@@ -166,7 +229,7 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
-		class="bg-white rounded-lg shadow-xl w-full max-w-md p-6"
+		class="bg-white rounded-lg shadow-xl w-full max-w-md max-h-[calc(100vh-3rem)] overflow-y-auto p-6 my-6"
 		onclick={(e) => e.stopPropagation()}
 	>
 		<h2 class="text-2xl font-bold mb-4">
@@ -203,6 +266,9 @@
 
 				{#if error}
 					<p class="text-red-600 text-sm">{error}</p>
+				{/if}
+				{#if successMessage}
+					<p class="text-green-600 text-sm">{successMessage}</p>
 				{/if}
 			</div>
 		{:else}
@@ -268,37 +334,85 @@
 				{#if error}
 					<p class="text-red-600 text-sm">{error}</p>
 				{/if}
+				{#if successMessage}
+					<p class="text-green-600 text-sm">{successMessage}</p>
+				{/if}
 			</div>
 		{/if}
 
-		<div class="flex justify-end gap-2 mt-6">
-			{#if step === 'select-apps'}
+		<div class="mt-6 space-y-4">
+			<div class="border border-gray-200 rounded-md p-3 bg-gray-50">
+				<h3 class="text-sm font-semibold text-gray-700 mb-2">
+					Workspace export / import
+				</h3>
+				<div class="flex flex-col gap-3">
+					{#if workspaceId}
+						<div class="flex items-center gap-2">
+							<button
+								type="button"
+								onclick={handleExport}
+								class="px-3 py-1.5 text-sm rounded-md border border-gray-300 text-gray-700 bg-white hover:bg-gray-100 inline-flex items-center gap-2"
+							>
+								<ClipboardCopy class="w-4 h-4" />
+								<span>Export workspace JSON</span>
+							</button>
+						</div>
+					{:else}
+						<div class="flex flex-col gap-2">
+							<label for="import-json" class="text-xs font-medium text-gray-700">
+								Paste workspace JSON here to import
+							</label>
+							<textarea
+								id="import-json"
+								rows="3"
+								bind:value={importJson}
+								oninput={clearMessages}
+								class="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+								placeholder="Paste JSON exported from another workspace"
+							></textarea>
+							<div class="flex justify-end">
+								<button
+									type="button"
+									onclick={handleImport}
+									class="px-3 py-1.5 text-xs bg-gray-800 text-white rounded-md hover:bg-gray-900 transition-colors"
+								>
+									Import workspace from JSON
+								</button>
+							</div>
+						</div>
+					{/if}
+				</div>
+			</div>
+
+			<div class="flex justify-end gap-2">
+				{#if step === 'select-apps'}
+					<button
+						onclick={() => (step = 'name-token')}
+						class="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-md transition-colors"
+					>
+						Back
+					</button>
+				{/if}
 				<button
-					onclick={() => (step = 'name-token')}
+					onclick={onClose}
 					class="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-md transition-colors"
 				>
-					Back
+					Cancel
 				</button>
-			{/if}
-			<button
-				onclick={onClose}
-				class="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-md transition-colors"
-			>
-				Cancel
-			</button>
-			<button
-				onclick={handleNext}
-				disabled={loading}
-				class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50"
-			>
-				{#if loading}
-					Loading...
-				{:else if step === 'name-token'}
-					Next
-				{:else}
-					Save
-				{/if}
-			</button>
+				<button
+					onclick={handleNext}
+					disabled={loading}
+					class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50"
+				>
+					{#if loading}
+						Loading...
+					{:else if step === 'name-token'}
+						Next
+					{:else}
+						Save
+					{/if}
+				</button>
+			</div>
 		</div>
 	</div>
 </div>

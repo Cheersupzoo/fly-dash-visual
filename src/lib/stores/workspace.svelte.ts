@@ -83,6 +83,10 @@ class WorkspaceStore {
 		return this.workspaces.find((w) => w.id === this.activeWorkspaceId) || null;
 	}
 
+	getWorkspaceById(id: string): Workspace | undefined {
+		return this.workspaces.find((w) => w.id === id);
+	}
+
 	addWorkspace(workspace: Omit<Workspace, 'id' | 'createdAt'>) {
 		const newWorkspace: Workspace = {
 			...workspace,
@@ -110,6 +114,24 @@ class WorkspaceStore {
 			this.activeWorkspaceId = this.workspaces[0]?.id || null;
 		}
 		saveWorkspacesToStorage(this.workspaces);
+	}
+
+	importWorkspace(workspace: Workspace): Workspace {
+		const newWorkspace: Workspace = {
+			...workspace,
+			id: crypto.randomUUID(),
+			connections: (workspace.connections ?? []).map((c) => ({
+				...c,
+				edgeType: c.edgeType ?? 'bezier'
+			})),
+			createdAt: Date.now()
+		};
+
+		this.workspaces.push(newWorkspace);
+		this.activeWorkspaceId = newWorkspace.id;
+		saveWorkspacesToStorage(this.workspaces);
+
+		return newWorkspace;
 	}
 
 	setActiveWorkspace(id: string) {
