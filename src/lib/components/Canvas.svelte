@@ -41,6 +41,8 @@
 				name: app.name,
 				status: app.status,
 				healthyCount: app.healthyCount,
+				machineTotalCount: app.machineTotalCount,
+				machineActiveCount: app.machineActiveCount,
 				editMode,
 				refreshing: refreshingIds.includes(app.id)
 			};
@@ -76,6 +78,10 @@
 	});
 	let error = $state<string | null>(null);
 	let refreshing = $derived((workspaceStore.refreshingAppIds[workspaceId]?.length ?? 0) > 0);
+	let warmingUp = $state(false);
+	let showWarmUpConfirm = $state(false);
+	let warmUpTargetApps = $state<{ id: string; name: string }[]>([]);
+	let warmUpSelectedAppIds = $state<Set<string>>(new Set());
 
 	let menu = $state<{
 		id: string;
@@ -161,6 +167,19 @@
 		workspaceStore.removeApp(workspaceId, menu.id);
 	}
 
+	async function handleContextMenuWarmUp() {
+		if (!menu?.id || !workspace?.apiToken?.trim()) return;
+		error = null;
+		warmingUp = true;
+		try {
+			await workspaceStore.warmUpSingleAppForce(workspaceId, menu.id);
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Failed to warm up machines';
+		} finally {
+			warmingUp = false;
+		}
+	}
+
 	function handleAddConnection(targetId: string, color: ConnectionColor) {
 		const sourceId = menu?.id ?? pendingConnection?.sourceId;
 		if (!sourceId) return;
@@ -238,10 +257,55 @@
 		error = null;
 		try {
 			await workspaceStore.refreshAppStates(workspaceId);
+			await workspaceStore.refreshMachinesForWorkspace(workspaceId);
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Failed to refresh';
 		} finally {
 			refreshing = false;
+		}
+	}
+
+	async function prepareWarmUp() {
+		if (!workspace?.apiToken?.trim()) return;
+		error = null;
+		try {
+			await workspaceStore.refreshMachinesForWorkspace(workspaceId);
+			const ws = workspaceStore.workspaces.find((w) => w.id === workspaceId);
+			if (!ws) {
+				warmUpTargetApps = [];
+				showWarmUpConfirm = false;
+				return;
+			}
+			const targets = ws.apps
+				.filter((app) => (app.machineActiveCount ?? 0) === 0 && (app.machineTotalCount ?? 0) > 0)
+				.map((app) => ({ id: app.id, name: app.name }));
+			warmUpTargetApps = targets;
+			warmUpSelectedAppIds = new Set(targets.map((app) => app.id));
+			showWarmUpConfirm = targets.length > 0;
+			if (targets.length === 0) {
+				error = 'No apps need warming up.';
+			}
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Failed to prepare warm up';
+		}
+	}
+
+	async function handleWarmUpConfirm() {
+		if (!workspace?.apiToken?.trim()) return;
+		const selectedIds = [...warmUpSelectedAppIds];
+		if (selectedIds.length === 0) {
+			showWarmUpConfirm = false;
+			return;
+		}
+		warmingUp = true;
+		error = null;
+		showWarmUpConfirm = false;
+		try {
+			await workspaceStore.warmUpApps(workspaceId, selectedIds);
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Failed to warm up machines';
+		} finally {
+			warmingUp = false;
 		}
 	}
 </script>
@@ -249,12 +313,25 @@
 <div class="w-full h-full relative" bind:clientWidth bind:clientHeight>
 	<div
 		class="absolute top-2 right-2 z-10 flex flex-col items-end gap-1"
-		title={workspace?.apiToken ? 'Refresh app status from Fly.io' : 'Add API token in workspace settings to refresh'}
+		title={workspace?.apiToken ? 'Refresh app and machine status from Fly.io' : 'Add API token in workspace settings to refresh'}
 	>
+		<div class="flex gap-2">
+			<button
+				type="button"
+				class="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+				disabled={!workspace?.apiToken?.trim() || warmingUp}
+				onclick={prepareWarmUp}
+			>
+				{#if warmingUp}
+					<span class="inline-block h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-600" aria-hidden="true"></span>
+				{:else}
+					Warm Up
+				{/if}
+			</button>
 		<button
 			type="button"
 			class="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
-			disabled={!workspace?.apiToken?.trim() || refreshing}
+				disabled={!workspace?.apiToken?.trim() || refreshing}
 			onclick={handleRefresh}
 		>
 			{#if refreshing}
@@ -262,11 +339,85 @@
 			{:else}
 				Refresh
 			{/if}
-		</button>
+			</button>
+		</div>
 		{#if error}
 			<p class="max-w-[200px] rounded bg-red-50 px-2 py-1 text-xs text-red-700">{error}</p>
 		{/if}
 	</div>
+	{#if showWarmUpConfirm}
+		<div class="absolute inset-0 z-20 flex items-center justify-center bg-black/40">
+			<div class="bg-white rounded-lg shadow-xl w-full max-w-md p-6">
+				<h2 class="text-lg font-semibold mb-3">Warm up machines?</h2>
+				<p class="text-sm text-gray-600 mb-3">
+					Select which apps to warm up. This will start one machine for each selected app that currently has no running machines:
+				</p>
+				<div class="flex items-center justify-between mb-2 text-xs text-gray-600">
+					<span>{warmUpSelectedAppIds.size} of {warmUpTargetApps.length} selected</span>
+					<div class="flex gap-2">
+						<button
+							type="button"
+							class="underline hover:no-underline"
+							onclick={() => {
+								warmUpSelectedAppIds = new Set(warmUpTargetApps.map((app) => app.id));
+							}}
+						>
+							Select all
+						</button>
+						<button
+							type="button"
+							class="underline hover:no-underline"
+							onclick={() => {
+								warmUpSelectedAppIds = new Set();
+							}}
+						>
+							Unselect all
+						</button>
+					</div>
+				</div>
+				<ul class="mb-4 max-h-40 overflow-y-auto text-sm text-gray-800 space-y-1 border border-gray-200 rounded-md px-3 py-2">
+					{#each warmUpTargetApps as app}
+						<li class="flex items-center gap-2">
+							<label class="flex items-center gap-2 cursor-pointer w-full">
+								<input
+									type="checkbox"
+									checked={warmUpSelectedAppIds.has(app.id)}
+									onchange={() => {
+										if (warmUpSelectedAppIds.has(app.id)) {
+											warmUpSelectedAppIds.delete(app.id);
+										} else {
+											warmUpSelectedAppIds.add(app.id);
+										}
+										warmUpSelectedAppIds = new Set(warmUpSelectedAppIds);
+									}}
+								/>
+								<span>{app.name} <span class="text-gray-500 text-xs">({app.id})</span></span>
+							</label>
+						</li>
+					{/each}
+				</ul>
+				<div class="flex justify-end gap-2">
+					<button
+						type="button"
+						class="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-md transition-colors"
+						onclick={() => {
+							showWarmUpConfirm = false;
+						}}
+					>
+						Cancel
+					</button>
+					<button
+						type="button"
+						class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
+						disabled={warmUpSelectedAppIds.size === 0}
+						onclick={handleWarmUpConfirm}
+					>
+						Confirm
+					</button>
+				</div>
+			</div>
+		</div>
+	{/if}
 	{#if pendingConnection}
 		<div
 			class="absolute left-1/2 top-2 z-20 -translate-x-1/2 rounded-lg border border-gray-200 bg-amber-50 px-4 py-2 text-sm text-amber-800 shadow-md"
@@ -315,6 +466,7 @@
 				onclose={closeContextMenu}
 				onrefresh={handleContextMenuRefresh}
 				onremove={handleContextMenuRemove}
+				onwarmup={workspace?.apiToken?.trim() ? handleContextMenuWarmUp : undefined}
 				onaddconnection={handleAddConnection}
 				onstartclickconnect={startClickConnectMode}
 			/>

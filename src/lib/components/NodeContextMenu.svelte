@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { RefreshCw, Trash2, Link2 } from '@lucide/svelte';
+	import { RefreshCw, Trash2, Link2, Soup } from '@lucide/svelte';
 	import {
 		CONNECTION_COLORS,
 		CONNECTION_COLOR_HEX,
@@ -21,6 +21,7 @@
 		onaddconnection: (targetId: string, color: ConnectionColor) => void;
 		/** Start "click a node on canvas" mode (menu will close, next node click completes connection) */
 		onstartclickconnect?: (color: ConnectionColor) => void;
+		onwarmup?: () => void;
 	}
 
 	let {
@@ -36,7 +37,8 @@
 		onrefresh,
 		onremove,
 		onaddconnection,
-		onstartclickconnect
+		onstartclickconnect,
+		onwarmup
 	}: Props = $props();
 
 	let selectedColor = $state<ConnectionColor>('grey');
@@ -50,6 +52,12 @@
 
 	function handleRemove() {
 		onremove();
+		onclose();
+	}
+
+	function handleWarmUp() {
+		if (!onwarmup) return;
+		onwarmup();
 		onclose();
 	}
 
@@ -145,6 +153,17 @@
 				{/if}
 			</div>
 		{/if}
+	{/if}
+	{#if onwarmup}
+		<button
+			type="button"
+			class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-100"
+			role="menuitem"
+			onclick={handleWarmUp}
+		>
+			<Soup size={14} aria-hidden="true" />
+			Warm Up
+		</button>
 	{/if}
 	<button
 		type="button"

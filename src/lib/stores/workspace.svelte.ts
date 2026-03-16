@@ -1,5 +1,7 @@
 import { browser } from '$app/environment';
 import { fetchApp } from '$lib/services/fly-api';
+import { fetchMachines, startMachineViaProxy } from '$lib/services/fly-machines';
+import type { FlyMachine } from '$lib/services/fly-machines.server';
 
 export type AppStatus = 'running' | 'stopped' | 'pending';
 
@@ -8,6 +10,8 @@ export interface FlyApp {
 	name: string;
 	status: AppStatus;
 	healthyCount?: number;
+	machineTotalCount?: number;
+	machineActiveCount?: number;
 	position: { x: number; y: number };
 }
 
@@ -79,6 +83,8 @@ class WorkspaceStore {
 		loadWorkspacesFromStorage()[0]?.id || null
 	);
 
+	machinesByWorkspaceId = $state<Record<string, Record<string, FlyMachine[]>>>({});
+
 	get activeWorkspace(): Workspace | null {
 		return this.workspaces.find((w) => w.id === this.activeWorkspaceId) || null;
 	}
@@ -139,6 +145,7 @@ class WorkspaceStore {
 	}
 
 	refreshingAppIds = $state<Record<string, string[]>>({});
+	refreshingMachinesByWorkspaceId = $state<Record<string, boolean>>({});
 
 	updateAppPositions(workspaceId: string, apps: FlyApp[]) {
 		const index = this.workspaces.findIndex((w) => w.id === workspaceId);
@@ -163,6 +170,41 @@ class WorkspaceStore {
 		saveWorkspacesToStorage(this.workspaces);
 	}
 
+	private setAppMachines(
+		workspaceId: string,
+		appId: string,
+		machines: FlyMachine[]
+	) {
+		const workspaceIndex = this.workspaces.findIndex((w) => w.id === workspaceId);
+		if (workspaceIndex === -1) return;
+
+		const workspace = this.workspaces[workspaceIndex];
+		const apps = workspace.apps.map((app) => {
+			if (app.id !== appId) return app;
+			const total = machines.length;
+			const active = machines.filter((m) => m.state === 'started').length;
+			return {
+				...app,
+				machineTotalCount: total,
+				machineActiveCount: active
+			};
+		});
+
+		this.workspaces = this.workspaces.map((w, i) =>
+			i === workspaceIndex ? { ...w, apps } : w
+		);
+		saveWorkspacesToStorage(this.workspaces);
+
+		const workspaceMachines = this.machinesByWorkspaceId[workspaceId] ?? {};
+		this.machinesByWorkspaceId = {
+			...this.machinesByWorkspaceId,
+			[workspaceId]: {
+				...workspaceMachines,
+				[appId]: machines
+			}
+		};
+	}
+
 	removeApp(workspaceId: string, appId: string) {
 		const index = this.workspaces.findIndex((w) => w.id === workspaceId);
 		if (index === -1) return;
@@ -175,6 +217,131 @@ class WorkspaceStore {
 			i === index ? { ...w, apps, connections } : w
 		);
 		saveWorkspacesToStorage(this.workspaces);
+	}
+
+	async refreshMachinesForWorkspace(workspaceId: string): Promise<void> {
+		const workspace = this.workspaces.find((w) => w.id === workspaceId);
+		if (!workspace) return;
+		const apiToken = workspace.apiToken?.trim();
+		if (!apiToken) {
+			throw new Error('Workspace has no API token. Configure the workspace first.');
+		}
+
+		if (!workspace.apps.length) return;
+
+		this.refreshingMachinesByWorkspaceId = {
+			...this.refreshingMachinesByWorkspaceId,
+			[workspaceId]: true
+		};
+
+		try {
+			await Promise.all(
+				workspace.apps.map(async (app) => {
+					const machines = await fetchMachines(apiToken, app.id);
+					this.setAppMachines(workspaceId, app.id, machines);
+				})
+			);
+		} finally {
+			this.refreshingMachinesByWorkspaceId = {
+				...this.refreshingMachinesByWorkspaceId,
+				[workspaceId]: false
+			};
+		}
+	}
+
+	async warmUpApps(
+		workspaceId: string,
+		appIdsToWarm?: string[]
+	): Promise<
+		{ appId: string; machineId: string; previousState: string; migrated: boolean; newHost: string }[]
+	> {
+		const workspace = this.workspaces.find((w) => w.id === workspaceId);
+		if (!workspace) return [];
+		const apiToken = workspace.apiToken?.trim();
+		if (!apiToken) {
+			throw new Error('Workspace has no API token. Configure the workspace first.');
+		}
+
+		// Ensure we have fresh machine data
+		await this.refreshMachinesForWorkspace(workspaceId);
+
+		const workspaceMachines = this.machinesByWorkspaceId[workspaceId] ?? {};
+		const targets: { appId: string; machineId: string }[] = [];
+
+		for (const app of workspace.apps) {
+			if (appIdsToWarm && !appIdsToWarm.includes(app.id)) continue;
+			const machines = workspaceMachines[app.id] ?? [];
+			if (!machines.length) continue;
+
+			const hasStarted = machines.some((m) => m.state === 'started');
+			if (hasStarted) continue;
+
+			const candidate = machines.find((m) => m.state !== 'started');
+			if (!candidate) continue;
+
+			targets.push({ appId: app.id, machineId: candidate.id });
+		}
+
+		if (!targets.length) {
+			return [];
+		}
+
+		const results: {
+			appId: string;
+			machineId: string;
+			previousState: string;
+			migrated: boolean;
+			newHost: string;
+		}[] = [];
+
+		for (const target of targets) {
+			const res = await startMachineViaProxy(apiToken, target.appId, target.machineId);
+			results.push({
+				appId: target.appId,
+				machineId: target.machineId,
+				previousState: res.previous_state,
+				migrated: res.migrated,
+				newHost: res.new_host
+			});
+		}
+
+		// Refresh app states and machines for affected apps
+		await this.refreshAppStates(workspaceId);
+		await this.refreshMachinesForWorkspace(workspaceId);
+
+		return results;
+	}
+
+	async warmUpSingleAppForce(
+		workspaceId: string,
+		appId: string
+	): Promise<{ appId: string; machineId: string; previousState: string; migrated: boolean; newHost: string } | null> {
+		const workspace = this.workspaces.find((w) => w.id === workspaceId);
+		if (!workspace) return null;
+		const apiToken = workspace.apiToken?.trim();
+		if (!apiToken) {
+			throw new Error('Workspace has no API token. Configure the workspace first.');
+		}
+
+		const workspaceMachines = this.machinesByWorkspaceId[workspaceId] ?? {};
+		const machines = workspaceMachines[appId] ?? [];
+		if (!machines.length) {
+			return null;
+		}
+
+		const candidate = machines[0];
+		const res = await startMachineViaProxy(apiToken, appId, candidate.id);
+
+		await this.refreshAppStates(workspaceId);
+		await this.refreshMachinesForWorkspace(workspaceId);
+
+		return {
+			appId,
+			machineId: candidate.id,
+			previousState: res.previous_state,
+			migrated: res.migrated,
+			newHost: res.new_host
+		};
 	}
 
 	addConnection(
